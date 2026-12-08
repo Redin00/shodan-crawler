@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shodan-crawler"
+version = "0.1.0"
+description = "Adaptive zero-credit facet-partitioning Shodan CLI crawler"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "typer>=0.12.0",
+    "rich>=13.7.0",
+    "httpx>=0.27.0",
+    "selenium>=4.20.0",
+    "beautifulsoup4>=4.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+gui = [
+    "PySide6-Essentials>=6.7.0",
+]
+
+[project.scripts]
+shodan-crawler = "shodan_crawler.cli.main:app"
+shodan-crawler-gui = "shodan_crawler.gui.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

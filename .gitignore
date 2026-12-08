@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+*.spec
+.env
+*.jsonl
+*.checkpoint.json
+cookies.json
+*.cookies.json
