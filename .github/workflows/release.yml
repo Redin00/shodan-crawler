@@ -12,6 +12,7 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -37,17 +38,14 @@ jobs:
           pip install -e ".[gui]" pyinstaller
 
       - name: Build Desktop GUI executable
-        run: |
-          pyinstaller --onefile --windowed --paths src \
-            --collect-submodules shodan_crawler \
-            --name shodan-crawler-gui \
-            src/shodan_crawler/gui/app.py
+        run: pyinstaller --onefile --windowed --paths src --collect-submodules shodan_crawler --collect-binaries selenium --collect-data selenium --name shodan-crawler-gui src/shodan_crawler/gui/app.py
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
           path: dist/shodan-crawler-gui${{ matrix.ext }}
+          if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
