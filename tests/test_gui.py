@@ -180,10 +180,13 @@ def test_gui_mainwindow_defaults_progressive_disclosure_and_tier_updates(qapp) -
 
 
 def test_cli_gui_help() -> None:
+    import re
+
     res = runner.invoke(cli_main.app, ["gui", "--help"])
     assert res.exit_code == 0
-    assert "PySide6" in res.output
-    assert "--debug" in res.output
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", res.output)
+    assert "PySide6" in plain
+    assert "--debug" in plain
 
 
 def test_gui_debug_console_and_preview_plan_reuse(qapp) -> None:
