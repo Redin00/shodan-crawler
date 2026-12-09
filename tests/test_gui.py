@@ -183,3 +183,47 @@ def test_cli_gui_help() -> None:
     res = runner.invoke(cli_main.app, ["gui", "--help"])
     assert res.exit_code == 0
     assert "PySide6" in res.output
+    assert "--debug" in res.output
+
+
+def test_gui_debug_console_and_preview_plan_reuse(qapp) -> None:
+    import logging
+
+    from shodan_crawler.gui.app import MainWindow
+
+    win = MainWindow(debug=True)
+    try:
+        assert win.crawl_section.debug_toggle_btn.isChecked() is True
+        assert win.crawl_section.debug_panel.isHidden() is False
+
+        logging.getLogger("shodan_crawler.test").debug("diagnostic-line-123")
+        qapp.processEvents()
+        assert "diagnostic-line-123" in win.crawl_section.debug_log_view.toPlainText()
+
+        # Previewed plan matching query_edit is reused in _collect_job_config
+        plan = PartitionPlan(
+            base_query="port:80 country:IT",
+            max_results=200,
+            total_matches=10,
+            covered_matches=10,
+            uncovered_matches=0,
+            coverage_ratio=1.0,
+            count_requests_made=1,
+            estimated_api_pages=1,
+            leaves=[
+                PartitionLeaf(
+                    id="leaf-0001",
+                    query="port:80 country:IT",
+                    expected_count=10,
+                    depth=0,
+                )
+            ],
+            root=PartitionNode(query="port:80 country:IT", total=10, depth=0),
+            created_at="2026-12-09T00:00:00Z",
+        )
+        win.planner_section.query_edit.setText("port:80 country:IT")
+        win.planner_section.set_preview_plan(plan)
+        cfg = win._collect_job_config()
+        assert cfg.loaded_plan is plan
+    finally:
+        win.close()

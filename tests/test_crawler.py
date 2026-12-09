@@ -305,3 +305,60 @@ def test_crawler_shuffles_leaves_and_randomizes_queries() -> None:
         CrawlerConfig(shuffle_leaves=False, randomize_queries=False),
     ).crawl(plan)
     assert [q for q, _ in ordered_backend.search_queries] == planned_queries
+
+
+def test_crawler_per_session_page_budget_advances_across_resumes(tmp_path: Path) -> None:
+    banners = [
+        make_banner(i, port=80, country="IT", city=f"City{i}")
+        for i in range(3)
+    ]
+    backend = FakeShodanBackend(banners)
+    plan = PartitionPlan(
+        base_query="port:80 country:IT",
+        max_results=200,
+        total_matches=3,
+        covered_matches=3,
+        uncovered_matches=0,
+        coverage_ratio=1.0,
+        count_requests_made=1,
+        estimated_api_pages=3,
+        leaves=[
+            PartitionLeaf(
+                id=f"leaf-{idx:04d}",
+                query=f"port:80 country:IT city:City{idx - 1}",
+                expected_count=1,
+                depth=1,
+            )
+            for idx in range(1, 4)
+        ],
+        root=PartitionNode(query="port:80 country:IT", total=3, depth=0),
+        created_at="2026-12-09T00:00:00Z",
+    )
+    ckpt = tmp_path / "session.checkpoint.json"
+    stream = tmp_path / "session.jsonl"
+
+    res1 = CrawlerEngine(
+        backend,
+        CrawlerConfig(
+            max_pages_per_session=1,
+            checkpoint_path=ckpt,
+            stream_jsonl_path=stream,
+            shuffle_leaves=False,
+        ),
+    ).crawl(plan)
+    assert res1.leaves_completed == 1
+    assert res1.api_search_pages_used == 1
+
+    # Resuming with the SAME max_pages_per_session=1 must fetch 1 MORE page (not stall!)
+    res2 = CrawlerEngine(
+        backend,
+        CrawlerConfig(
+            max_pages_per_session=1,
+            checkpoint_path=ckpt,
+            stream_jsonl_path=stream,
+            shuffle_leaves=False,
+        ),
+    ).crawl(plan)
+    assert res2.leaves_completed == 2
+    assert res2.api_search_pages_used == 2
+    assert res2.total_unique == 2

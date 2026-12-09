@@ -40,6 +40,7 @@ from shodan_crawler.config import (
     CrawlerConfig,
     PlannerConfig,
     SeleniumConfig,
+    configure_debug_logging,
     default_profile_dir,
     resolve_api_key,
 )
@@ -297,8 +298,13 @@ def login(
     logout: bool = typer.Option(
         False, "--logout", help="Remove saved session cookies and exit."
     ),
+    debug: bool = typer.Option(
+        False, "--debug", help="Enable verbose debug logs on stderr."
+    ),
 ) -> None:
     """Log in to account.shodan.io via Selenium and persist the session."""
+    if debug:
+        configure_debug_logging(True)
     browser_norm = browser.strip().lower()
     if browser_norm not in SUPPORTED_BROWSERS:
         console.print(
@@ -372,8 +378,13 @@ def info(
     rate_limit: float = typer.Option(
         1.05, "--rate-limit", min=0.0, help="Minimum interval in seconds between API requests."
     ),
+    debug: bool = typer.Option(
+        False, "--debug", help="Enable verbose debug logs on stderr."
+    ),
 ) -> None:
     """Display account plan and remaining credits via GET /api-info."""
+    if debug:
+        configure_debug_logging(True)
     try:
         key = resolve_api_key(api_key)
         backend = create_backend(key, rate_limit=rate_limit)
@@ -448,8 +459,13 @@ def plan(
     show_queries: bool = typer.Option(
         False, "--show-queries", help="Print all generated sub-queries."
     ),
+    debug: bool = typer.Option(
+        False, "--debug", help="Enable verbose debug logs on stderr."
+    ),
 ) -> None:
     """Compute an optimal 0-credit partition plan using only /shodan/host/count."""
+    if debug:
+        configure_debug_logging(True)
     try:
         key = resolve_api_key(api_key)
         backend = create_backend(key, rate_limit=rate_limit)
@@ -618,8 +634,13 @@ def crawl(
     yes: bool = typer.Option(
         False, "--yes", "-y", help="Skip interactive confirmation before starting the crawl."
     ),
+    debug: bool = typer.Option(
+        False, "--debug", help="Enable verbose debug logs on stderr."
+    ),
 ) -> None:
     """Plan (at 0 credits) and execute deduplicated crawling across all leaves."""
+    if debug:
+        configure_debug_logging(True)
     if not query and plan_path is None:
         console.print("[red]Error:[/red] Provide a query or --plan <file.json>.")
         raise typer.Exit(code=2)
@@ -887,7 +908,13 @@ def export(
 
 
 @app.command()
-def gui() -> None:
+def gui(
+    debug: bool = typer.Option(
+        False,
+        "--debug",
+        help="Open the GUI with the live Debug Console expanded and log to stderr.",
+    ),
+) -> None:
     """Launch the native PySide6 Desktop GUI."""
     try:
         from shodan_crawler.gui.app import main as gui_main
@@ -899,4 +926,4 @@ def gui() -> None:
         )
         raise typer.Exit(code=1)
 
-    raise typer.Exit(code=gui_main())
+    raise typer.Exit(code=gui_main(debug=debug))

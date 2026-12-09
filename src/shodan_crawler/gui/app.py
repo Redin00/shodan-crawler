@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -20,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from shodan_crawler.config import configure_debug_logging
 from shodan_crawler.exporter import save_plan
 from shodan_crawler.gui.widgets import (
     AccountSectionWidget,
@@ -110,13 +113,43 @@ QPushButton#primaryButton {
 QPushButton#primaryButton:hover {
     background-color: #2b7bf0;
 }
+QPlainTextEdit#debugConsole {
+    background-color: #111318;
+    border: 1px solid #303540;
+    border-radius: 4px;
+    color: #c8d3f5;
+    font-family: monospace;
+    font-size: 11px;
+}
 """
+
+
+class _QtLogEmitter(QObject):
+    log_line = Signal(str)
+
+
+class QtLogHandler(logging.Handler):
+    """Thread-safe logging handler that forwards log records to a Qt signal."""
+
+    def __init__(self, callback) -> None:
+        super().__init__(level=logging.DEBUG)
+        self._emitter = _QtLogEmitter()
+        self._emitter.log_line.connect(callback)
+        self.setFormatter(
+            logging.Formatter("[%(asctime)s] %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
+        )
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self._emitter.log_line.emit(self.format(record))
+        except Exception:
+            pass
 
 
 class MainWindow(QMainWindow):
     """Guided 3-step Desktop GUI for shodan-crawler."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, debug: bool = False) -> None:
         super().__init__(parent)
         self.setWindowTitle("Shodan Crawler — Desktop GUI")
         self.resize(980, 820)
@@ -144,6 +177,13 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.crawl_section, stretch=1)
         scroll.setWidget(content)
         self.setCentralWidget(scroll)
+
+        self._log_handler = QtLogHandler(self.crawl_section.append_debug_log)
+        pkg_logger = logging.getLogger("shodan_crawler")
+        pkg_logger.setLevel(logging.DEBUG)
+        pkg_logger.addHandler(self._log_handler)
+        if debug:
+            self.crawl_section.set_debug_visible(True)
 
         self._wire_signals()
         self._refresh_resume()
@@ -174,14 +214,20 @@ class MainWindow(QMainWindow):
     def _collect_job_config(self) -> GuiJobConfig:
         preset = self.planner_section.current_preset()
         page_limit = self.planner_section.page_limit_spin.value()
+        query_text = self.planner_section.query_edit.text().strip()
+        selected_plan = self.planner_section.loaded_plan()
+        if selected_plan is None:
+            preview_plan = self.planner_section.current_plan()
+            if preview_plan is not None and preview_plan.base_query == query_text:
+                selected_plan = preview_plan
         return GuiJobConfig(
             backend_mode=preset.backend_mode,
             api_key=self.account_section.api_key(),
             browser=self.account_section.browser(),
             headless=self.planner_section.headless_chk.isChecked(),
             persistent_profile=self.planner_section.persistent_profile_chk.isChecked(),
-            query=self.planner_section.query_edit.text().strip(),
-            loaded_plan=self.planner_section.loaded_plan(),
+            query=query_text,
+            loaded_plan=selected_plan,
             output_path=Path(
                 self.planner_section.output_edit.text().strip() or "results.jsonl"
             ),
@@ -382,6 +428,7 @@ class MainWindow(QMainWindow):
         self._bridge.confirm_challenge(reply == QMessageBox.StandardButton.Ok)
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
+        logging.getLogger("shodan_crawler").removeHandler(self._log_handler)
         worker = self._active_worker
         if worker is not None and worker.isRunning():
             if hasattr(worker, "request_cancel"):
@@ -390,12 +437,14 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
-def main() -> int:
+def main(*, debug: bool = False) -> int:
     """Launch the Shodan Crawler desktop application."""
+    if debug:
+        configure_debug_logging(True)
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setStyleSheet(_APP_STYLESHEET)
-    window = MainWindow()
+    window = MainWindow(debug=debug)
     window.show()
     return int(app.exec())
 

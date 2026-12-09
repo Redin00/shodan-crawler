@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import os
 import random
 import re
@@ -11,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
+
+logger = logging.getLogger("shodan_crawler.selenium")
 
 from bs4 import BeautifulSoup, Tag
 
@@ -732,6 +735,14 @@ def create_webdriver(config: SeleniumConfig) -> Any:
         ) from exc
 
     try:
+        t0 = time.monotonic()
+        logger.info(
+            "Launching %s WebDriver (headless=%s, profile_dir=%s, page_load_timeout=%.1fs)",
+            browser,
+            config.headless,
+            config.profile_dir,
+            config.page_load_timeout,
+        )
         if browser == "firefox":
             options = configure_firefox_options(webdriver.FirefoxOptions(), config)
             driver = webdriver.Firefox(options=options)
@@ -746,6 +757,7 @@ def create_webdriver(config: SeleniumConfig) -> Any:
                 driver.set_window_size(w, h)
             except Exception:
                 pass
+        logger.debug("WebDriver %s started in %.2fs", browser, time.monotonic() - t0)
         return driver
     except WebDriverException as exc:
         raise ConfigurationError(
@@ -832,6 +844,7 @@ class SeleniumShodanClient:
 
     def _safe_get(self, driver: Any, url: str) -> bool:
         """Navigate to url, stopping renderer wait cleanly if page_load_timeout triggers."""
+        logger.debug("Browser navigating to %s", url)
         try:
             driver.get(url)
             return True
@@ -843,7 +856,9 @@ class SeleniumShodanClient:
                 or "timeout" in msg
             )
             if not is_timeout:
+                logger.debug("Navigation error on %s: %s", url, exc)
                 raise
+            logger.warning("Browser page load timeout on %s: %s (calling window.stop)", url, exc)
             execute_script = getattr(driver, "execute_script", None)
             if callable(execute_script):
                 try:
@@ -1207,6 +1222,8 @@ class SeleniumShodanClient:
                 )
 
             state, detail = parse_page_error_state(html, current_url)
+            if state is not None:
+                logger.debug("Page state=%s on %s (%s)", state, current_url, detail)
             if state == "login_required":
                 if (
                     page is not None

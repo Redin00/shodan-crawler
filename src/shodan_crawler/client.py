@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import random
 import re
 import threading
@@ -9,6 +10,8 @@ import time
 from typing import Any, Callable, Protocol
 
 import httpx
+
+logger = logging.getLogger("shodan_crawler.client")
 
 from shodan_crawler.config import (
     SHODAN_API_PAGE_SIZE,
@@ -118,6 +121,7 @@ class RateLimiter:
                     )
                 remaining = (self.min_interval + extra) - elapsed
                 if remaining > 0:
+                    logger.debug("RateLimiter sleeping %.2fs (extra=%.2fs)", remaining, extra)
                     self._sleeper(remaining)
                     now = self._clock()
             self._last_request_at = now
@@ -203,10 +207,12 @@ class OfficialShodanClient:
 
         for attempt in range(max_attempts):
             self._rate_limiter.wait()
+            logger.debug("HTTP GET %s (attempt %d/%d)", path, attempt + 1, max_attempts)
             try:
                 response = self._client.get(path, params=query_params)
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 msg = self._sanitize(str(exc))
+                logger.debug("Transport error on %s: %s", path, msg)
                 if attempt + 1 < max_attempts:
                     delay = self.config.backoff_base ** (attempt + 1)
                     self._sleeper(delay)
@@ -214,6 +220,7 @@ class OfficialShodanClient:
                 raise ShodanAPIError(0, f"Transport error: {msg}") from exc
 
             status = response.status_code
+            logger.debug("HTTP %d from %s", status, path)
             if status == 200:
                 data = response.json()
                 if not isinstance(data, dict):

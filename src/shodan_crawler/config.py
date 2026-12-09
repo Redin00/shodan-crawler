@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from shodan_crawler.models import AccountCapabilities
 
@@ -141,6 +144,7 @@ class CrawlerConfig:
     max_results_per_leaf: int = DEFAULT_MAX_RESULTS
     max_pages_per_leaf: int = DEFAULT_MAX_PAGES
     max_credits: int | None = None
+    max_pages_per_session: int | None = None
     minify: bool = False
     checkpoint_path: Path | None = None
     stream_jsonl_path: Path | None = None
@@ -226,6 +230,25 @@ def resolve_shodan_credentials(
 def default_profile_dir(browser: str = "chrome") -> Path:
     """Return the default persistent browser profile directory for Selenium."""
     return DEFAULT_SELENIUM_PROFILES_DIR / (browser.strip().lower() or "chrome")
+
+
+def configure_debug_logging(
+    enabled: bool = True, *, stream: Any | None = None
+) -> logging.Logger:
+    """Configure verbose debug logging for the shodan_crawler logger hierarchy."""
+    logger = logging.getLogger("shodan_crawler")
+    if not enabled:
+        return logger
+    logger.setLevel(logging.DEBUG)
+    if not any(getattr(h, "_shodan_cli_debug", False) for h in logger.handlers):
+        handler = logging.StreamHandler(stream or sys.stderr)
+        handler.setLevel(logging.DEBUG)
+        handler.setFormatter(
+            logging.Formatter("[%(asctime)s] %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
+        )
+        setattr(handler, "_shodan_cli_debug", True)
+        logger.addHandler(handler)
+    return logger
 
 
 def resolve_account_capabilities(

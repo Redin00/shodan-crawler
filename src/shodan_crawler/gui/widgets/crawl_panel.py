@@ -7,6 +7,7 @@ from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QTableView,
@@ -129,6 +131,15 @@ class CrawlAndExportWidget(QGroupBox):
         btn_row.addWidget(self.stop_btn)
 
         btn_row.addStretch(1)
+
+        self.debug_toggle_btn = QPushButton("▸ Debug Log")
+        self.debug_toggle_btn.setCheckable(True)
+        self.debug_toggle_btn.setChecked(False)
+        self.debug_toggle_btn.setToolTip(
+            "Show detailed live debug logs (checkpoint state, WebDriver launch, page fetches, errors)."
+        )
+        self.debug_toggle_btn.toggled.connect(self._on_toggle_debug)
+        btn_row.addWidget(self.debug_toggle_btn)
         root.addLayout(btn_row)
 
         # Progress & stats
@@ -149,7 +160,34 @@ class CrawlAndExportWidget(QGroupBox):
 
         self.status_label = QLabel("Ready.")
         self.status_label.setObjectName("mutedLabel")
+        self.status_label.setWordWrap(True)
         root.addWidget(self.status_label)
+
+        # Collapsible Live Debug Console (buffers logs even while hidden)
+        self.debug_panel = QWidget()
+        self.debug_panel.setVisible(False)
+        debug_layout = QVBoxLayout(self.debug_panel)
+        debug_layout.setContentsMargins(0, 4, 0, 4)
+        debug_toolbar = QHBoxLayout()
+        debug_toolbar.addWidget(QLabel("Live Debug Console:"))
+        debug_toolbar.addStretch(1)
+        self.copy_log_btn = QPushButton("Copy Log")
+        self.copy_log_btn.clicked.connect(self._on_copy_debug_log)
+        debug_toolbar.addWidget(self.copy_log_btn)
+        self.clear_log_btn = QPushButton("Clear")
+        self.clear_log_btn.clicked.connect(self._on_clear_debug_log)
+        debug_toolbar.addWidget(self.clear_log_btn)
+        debug_layout.addLayout(debug_toolbar)
+
+        self.debug_log_view = QPlainTextEdit()
+        self.debug_log_view.setReadOnly(True)
+        self.debug_log_view.setMaximumBlockCount(2000)
+        self.debug_log_view.setMinimumHeight(140)
+        self.debug_log_view.setMaximumHeight(220)
+        self.debug_log_view.setObjectName("debugConsole")
+        self.debug_log_view.setPlaceholderText("Debug messages will appear here…")
+        debug_layout.addWidget(self.debug_log_view)
+        root.addWidget(self.debug_panel)
 
         # Results preview table
         self.banner_model = BannerTableModel(self)
@@ -203,6 +241,27 @@ class CrawlAndExportWidget(QGroupBox):
         self.fields_toggle_btn.setText(
             "▾ CSV Fields" if checked else "▸ CSV Fields"
         )
+
+    def _on_toggle_debug(self, checked: bool) -> None:
+        self.debug_panel.setVisible(checked)
+        self.debug_toggle_btn.setText(
+            "▾ Debug Log" if checked else "▸ Debug Log"
+        )
+
+    def set_debug_visible(self, visible: bool) -> None:
+        self.debug_toggle_btn.setChecked(visible)
+
+    def append_debug_log(self, line: str) -> None:
+        self.debug_log_view.appendPlainText(line)
+
+    def _on_clear_debug_log(self) -> None:
+        self.debug_log_view.clear()
+
+    def _on_copy_debug_log(self) -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.debug_log_view.toPlainText())
+            self.status_label.setText("Debug log copied to clipboard.")
 
     def _on_export_fmt_changed(self) -> None:
         is_csv = str(self.export_format_combo.currentData()) == "csv"
@@ -259,10 +318,17 @@ class CrawlAndExportWidget(QGroupBox):
             self.progress_bar.setRange(0, total)
             self.progress_bar.setValue(result.leaves_completed)
             self.leaves_label.setText(f"Leaves: {result.leaves_completed} / {total}")
-        self.status_label.setText(
-            f"Completed: {result.total_unique:,} unique banners "
-            f"({result.leaves_completed} completed, {result.leaves_failed} failed, {result.leaves_skipped} skipped)."
-        )
+        if result.leaves_skipped > 0:
+            self.status_label.setText(
+                f"Session page limit reached: {result.total_unique:,} unique banners so far "
+                f"({result.leaves_completed}/{total} leaves completed, {result.leaves_skipped} remaining). "
+                "Click 'Resume Interrupted Crawl' to continue with the next batch."
+            )
+        else:
+            self.status_label.setText(
+                f"Completed: {result.total_unique:,} unique banners "
+                f"({result.leaves_completed} completed, {result.leaves_failed} failed, {result.leaves_skipped} skipped)."
+            )
 
     def _selected_csv_fields(self) -> list[str]:
         chosen = [name for name, chk in self._field_checks.items() if chk.isChecked()]

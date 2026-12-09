@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 import threading
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, QThread, Signal
+
+logger = logging.getLogger("shodan_crawler.gui")
 
 from shodan_crawler.client import (
     OfficialShodanClient,
@@ -239,6 +243,7 @@ class AccountCheckWorker(QThread):
                 )
                 self.finished_ok.emit(caps, info, "")
         except Exception as exc:
+            logger.error("Account check failed: %s\n%s", exc, traceback.format_exc())
             self.failed.emit(str(exc))
         finally:
             _close_quietly(backend)
@@ -290,6 +295,7 @@ class PlanWorker(QThread):
             plan = planner.plan(self._cfg.query)
             self.finished_ok.emit(plan)
         except Exception as exc:
+            logger.error("Plan worker failed: %s\n%s", exc, traceback.format_exc())
             self.failed.emit(str(exc))
         finally:
             _close_quietly(backend)
@@ -322,13 +328,33 @@ class CrawlWorker(QThread):
     def run(self) -> None:
         backend: ShodanBackend | None = None
         try:
+            logger.info(
+                "CrawlWorker starting: mode=%s, browser=%s, headless=%s, "
+                "session_page_limit=%s, output=%s, auto_checkpoint=%s, loaded_plan=%s",
+                self._cfg.backend_mode,
+                self._cfg.browser,
+                self._cfg.headless,
+                self._cfg.max_credits,
+                self._cfg.output_path,
+                self._cfg.auto_checkpoint,
+                bool(self._cfg.loaded_plan),
+            )
             backend = build_backend_from_config(self._cfg, self._bridge)
             max_results, max_pages, caps = _resolve_limits(backend, self._cfg)
             if caps is not None:
+                logger.info(
+                    "Detected account capabilities: plan=%s tier=%s max_pages=%d max_results=%d (source=%s)",
+                    caps.plan,
+                    caps.tier,
+                    caps.max_pages_per_leaf,
+                    caps.max_results_per_leaf,
+                    caps.detection_source,
+                )
                 self.tier_detected.emit(caps)
 
             plan = self._cfg.loaded_plan
             if plan is None:
+                logger.info("No plan preloaded; planning query '%s' at 0 credits...", self._cfg.query)
                 planner_cfg = PlannerConfig(
                     max_results=max_results,
                     max_pages_per_leaf=max_pages,
@@ -345,6 +371,8 @@ class CrawlWorker(QThread):
                 )
                 plan = planner.plan(self._cfg.query)
                 self.plan_ready.emit(plan)
+            else:
+                logger.info("Using preloaded plan with %d leaves.", len(plan.leaves))
 
             if self.cancel_event.is_set():
                 self.failed.emit("Operation cancelled before crawl started.")
@@ -366,7 +394,7 @@ class CrawlWorker(QThread):
             crawler_cfg = CrawlerConfig(
                 max_results_per_leaf=plan.max_results,
                 max_pages_per_leaf=max_pages,
-                max_credits=self._cfg.max_credits,
+                max_pages_per_session=self._cfg.max_credits,
                 checkpoint_path=ckpt_path,
                 stream_jsonl_path=stream_path,
                 page_size=SHODAN_WEB_PAGE_SIZE if is_selenium else None,
@@ -388,8 +416,18 @@ class CrawlWorker(QThread):
             elif stream_path != out_path:
                 export_jsonl(result.banners, out_path)
 
+            logger.info(
+                "Crawl finished: unique=%d, duplicates=%d, pages=%d, completed=%d, failed=%d, skipped=%d",
+                result.total_unique,
+                result.duplicates_removed,
+                result.api_search_pages_used,
+                result.leaves_completed,
+                result.leaves_failed,
+                result.leaves_skipped,
+            )
             self.finished_ok.emit(result)
         except Exception as exc:
+            logger.error("Crawl worker failed: %s\n%s", exc, traceback.format_exc())
             self.failed.emit(str(exc))
         finally:
             _close_quietly(backend)

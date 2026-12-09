@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import random
 import threading
 from pathlib import Path
 from typing import Any, Callable
+
+logger = logging.getLogger("shodan_crawler.crawler")
 
 from shodan_crawler.client import (
     ShodanAPIError,
@@ -159,9 +162,21 @@ class CrawlerEngine:
 
         total_leaves = len(plan.leaves)
         api_pages_used = prior_pages
+        session_pages_used = 0
         total_fetched_raw = sum(s.fetched_count for s in stats_by_id.values())
         duplicates_removed = 0
         budget_exhausted = False
+
+        logger.debug(
+            "Starting crawl: total_leaves=%d, completed_in_checkpoint=%d, prior_pages=%d, "
+            "existing_banners=%d, max_credits=%s, max_pages_per_session=%s",
+            total_leaves,
+            len(completed_leaf_ids),
+            prior_pages,
+            len(banners),
+            self.config.max_credits,
+            self.config.max_pages_per_session,
+        )
 
         page_size = max(
             1,
@@ -256,17 +271,59 @@ class CrawlerEngine:
                             self.config.max_credits is not None
                             and api_pages_used >= self.config.max_credits
                         ):
+                            logger.info(
+                                "Cumulative page budget reached (%d/%d pages) before %s page %d.",
+                                api_pages_used,
+                                self.config.max_credits,
+                                leaf.id,
+                                page,
+                            )
                             budget_exhausted = True
                             leaf_status = (
                                 "partial_budget" if leaf_pages > 0 else "skipped_budget"
                             )
                             break
 
+                        if (
+                            self.config.max_pages_per_session is not None
+                            and session_pages_used >= self.config.max_pages_per_session
+                        ):
+                            logger.info(
+                                "Session page budget reached (%d/%d pages this session) before %s page %d.",
+                                session_pages_used,
+                                self.config.max_pages_per_session,
+                                leaf.id,
+                                page,
+                            )
+                            budget_exhausted = True
+                            leaf_status = (
+                                "partial_budget" if leaf_pages > 0 else "skipped_budget"
+                            )
+                            break
+
+                        logger.debug(
+                            "Fetching %s (%d/%d) page %d/%d: %s",
+                            leaf.id,
+                            idx,
+                            total_leaves,
+                            page,
+                            max_pages_allowed,
+                            query_to_execute,
+                        )
                         resp = self.backend.search(
                             query_to_execute, page=page, minify=self.config.minify
                         )
                         api_pages_used += 1
+                        session_pages_used += 1
                         leaf_pages += 1
+                        logger.debug(
+                            "Fetched %s page %d: matches=%d total=%d has_next=%s",
+                            leaf.id,
+                            page,
+                            len(resp.matches),
+                            resp.total,
+                            resp.has_next,
+                        )
 
                         matches = resp.matches
                         if not matches:
