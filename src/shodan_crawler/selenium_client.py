@@ -46,6 +46,11 @@ from shodan_crawler.models import (
 _INT_RE = re.compile(r"[\d,]+")
 _FACET_PARAM_RE = re.compile(r"(?:^|\s)([a-zA-Z0-9_.]+):(?:\"([^\"]*)\"|([^\s]+))")
 
+try:
+    from shodan_crawler._local import enrich_card_banner as _LOCAL_CARD_HOOK
+except ImportError:
+    _LOCAL_CARD_HOOK = None
+
 
 def _extract_int(text: str) -> int:
     match = _INT_RE.search(text)
@@ -475,9 +480,20 @@ def _parse_result_card(card: Tag) -> dict[str, Any] | None:
         if flag_title:
             location["country_name"] = flag_title
 
-    country_link = card.select_one(
-        '.result-details a[href*="country%3A"], .result-details a[href*="country:"]'
-    )
+    def _is_excluded_filter_link(el: Tag, *skip_els: Tag | None) -> bool:
+        if any(s is not None and el is s for s in skip_els):
+            return True
+        classes = set(el.get("class") or ())
+        return bool(classes & {"filter-org", "http-tech"})
+
+    location_li = flag_img.find_parent("li") if flag_img is not None else None
+    country_search_root = location_li if location_li is not None else card.select_one(".result-details")
+    country_link = None
+    if country_search_root is not None:
+        for cand in country_search_root.select('a[href*="country%3A"], a[href*="country:"]'):
+            if not _is_excluded_filter_link(cand, org_el):
+                country_link = cand
+                break
     if country_link is not None:
         if "country_code" not in location:
             code = _extract_filter_value_from_href(
@@ -490,9 +506,15 @@ def _parse_result_card(card: Tag) -> dict[str, Any] | None:
             if cname:
                 location["country_name"] = cname
 
-    city_link = card.select_one(
-        '.result-details a[href*="city%3A"], .result-details a[href*="city:"]'
-    )
+    if location_li is None and country_link is not None:
+        location_li = country_link.find_parent("li")
+    city_search_root = location_li if location_li is not None else card.select_one(".result-details")
+    city_link = None
+    if city_search_root is not None:
+        for cand in city_search_root.select('a[href*="city%3A"], a[href*="city:"]'):
+            if not _is_excluded_filter_link(cand, org_el, country_link):
+                city_link = cand
+                break
     if city_link is not None:
         city_name = city_link.get_text(" ", strip=True)
         if city_name:
@@ -534,6 +556,9 @@ def _parse_result_card(card: Tag) -> dict[str, Any] | None:
         http_meta["components"] = components
     if http_meta:
         banner["http"] = http_meta
+
+    if _LOCAL_CARD_HOOK is not None:
+        _LOCAL_CARD_HOOK(card, banner)
 
     return banner
 
@@ -659,6 +684,111 @@ def clear_cookies(path: Path | None) -> bool:
         return False
     path.unlink()
     return True
+
+
+_PROFILE_COOKIE_FILENAMES: dict[str, tuple[str, ...]] = {
+    "firefox": (
+        "cookies.sqlite",
+        "cookies.sqlite-wal",
+        "cookies.sqlite-shm",
+        "cookies.sqlite-journal",
+    ),
+    "chrome": (
+        "Cookies",
+        "Cookies-journal",
+        "Cookies-wal",
+        "Cookies-shm",
+    ),
+}
+
+
+def _iter_profile_cookie_candidates(profile_dir: Path, browser: str | None) -> list[Path]:
+    """Return candidate on-disk cookie files for a browser profile directory."""
+    if browser is not None:
+        browser_norm = browser.strip().lower()
+        if browser_norm not in SUPPORTED_BROWSERS:
+            raise ConfigurationError(
+                f"Unsupported browser: {browser!r}. Use one of: {', '.join(SUPPORTED_BROWSERS)}."
+            )
+        browsers = (browser_norm,)
+    else:
+        browsers = SUPPORTED_BROWSERS
+
+    candidates: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add_from_dir(target_dir: Path, filenames: tuple[str, ...]) -> None:
+        for name in filenames:
+            candidate = target_dir / name
+            if candidate not in seen:
+                seen.add(candidate)
+                candidates.append(candidate)
+
+    for b in browsers:
+        filenames = _PROFILE_COOKIE_FILENAMES[b]
+        if b == "firefox":
+            _add_from_dir(profile_dir, filenames)
+        else:
+            chrome_dirs = [profile_dir, profile_dir / "Network"]
+            try:
+                subdirs = sorted(profile_dir.iterdir())
+            except OSError:
+                subdirs = []
+            for sub in subdirs:
+                if sub.is_dir() and (sub.name == "Default" or sub.name.startswith("Profile ")):
+                    chrome_dirs.append(sub)
+                    chrome_dirs.append(sub / "Network")
+            for cdir in chrome_dirs:
+                _add_from_dir(cdir, filenames)
+
+    return candidates
+
+
+def clear_profile_cookies(
+    profile_dir: Path | None,
+    *,
+    browser: str | None = None,
+    cookies_path: Path | None = None,
+) -> list[Path]:
+    """Remove cookie database files from a browser profile (and optional session JSON).
+
+    Returns the list of deleted file paths. Raises ``ConfigurationError`` if a file
+    cannot be deleted (for instance, when the browser is currently locking the profile).
+    """
+    removed: list[Path] = []
+
+    if browser is not None:
+        browser_norm = browser.strip().lower()
+        if browser_norm not in SUPPORTED_BROWSERS:
+            raise ConfigurationError(
+                f"Unsupported browser: {browser!r}. Use one of: {', '.join(SUPPORTED_BROWSERS)}."
+            )
+    else:
+        browser_norm = None
+
+    if profile_dir is not None and profile_dir.is_dir():
+        for candidate in _iter_profile_cookie_candidates(profile_dir, browser_norm):
+            if not candidate.is_file():
+                continue
+            try:
+                candidate.unlink()
+            except OSError as exc:
+                raise ConfigurationError(
+                    f"Failed to remove cookie file '{candidate}': {exc}. "
+                    "Close any open browser window using this profile and try again."
+                ) from exc
+            removed.append(candidate)
+
+    if cookies_path is not None:
+        try:
+            if clear_cookies(cookies_path):
+                removed.append(cookies_path)
+        except OSError as exc:
+            raise ConfigurationError(
+                f"Failed to remove session cookie file '{cookies_path}': {exc}."
+            ) from exc
+
+    return removed
 
 
 def _normalize_cookie_for_selenium(cookie: dict[str, Any]) -> dict[str, Any]:

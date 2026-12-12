@@ -22,8 +22,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shodan_crawler.config import configure_debug_logging
+from shodan_crawler.client import ShodanCrawlerError
+from shodan_crawler.config import (
+    DEFAULT_SELENIUM_COOKIES_PATH,
+    configure_debug_logging,
+    default_profile_dir,
+)
 from shodan_crawler.exporter import save_plan
+from shodan_crawler.selenium_client import clear_profile_cookies
 from shodan_crawler.gui.widgets import (
     AccountSectionWidget,
     CrawlAndExportWidget,
@@ -195,6 +201,9 @@ class MainWindow(QMainWindow):
         self.account_section.browser_login_requested.connect(
             lambda: self._start_account_check(selenium_login=True)
         )
+        self.account_section.clear_cookies_requested.connect(
+            lambda: self._on_clear_profile_cookies()
+        )
         self.planner_section.preview_plan_requested.connect(self._start_plan_preview)
         self.planner_section.save_plan_requested.connect(self._on_save_plan)
         self.planner_section.output_path_changed.connect(lambda _: self._refresh_resume())
@@ -275,6 +284,61 @@ class MainWindow(QMainWindow):
         worker.failed.connect(self._on_worker_failed)
         worker.finished.connect(self._on_worker_cleanup)
         worker.start()
+
+    def _on_clear_profile_cookies(
+        self,
+        *,
+        confirm: bool = True,
+        profile_dir: Path | None = None,
+        cookies_path: Path | None = None,
+        include_session_cookies: bool = True,
+    ) -> list[Path]:
+        if self._active_worker is not None:
+            return []
+        browser = self.account_section.browser()
+        target_profile = profile_dir if profile_dir is not None else default_profile_dir(browser)
+        target_cookies = (
+            cookies_path
+            if cookies_path is not None
+            else (DEFAULT_SELENIUM_COOKIES_PATH if include_session_cookies else None)
+        )
+        if confirm:
+            session_note = f"\nand session file ({target_cookies})" if target_cookies else ""
+            reply = QMessageBox.question(
+                self,
+                "Clear Profile Cookies",
+                f"Remove all cookies from the {browser.title()} profile ({target_profile}){session_note}?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return []
+
+        try:
+            removed = clear_profile_cookies(
+                target_profile, browser=browser, cookies_path=target_cookies
+            )
+        except ShodanCrawlerError as exc:
+            self.crawl_section.status_label.setText(f"Error: {exc}")
+            if confirm:
+                QMessageBox.critical(self, "Failed to Clear Cookies", str(exc))
+            return []
+
+        if removed:
+            msg = f"Cleared {len(removed)} cookie file(s) for {browser} profile."
+            self.crawl_section.status_label.setText(msg)
+            if confirm:
+                QMessageBox.information(
+                    self,
+                    "Profile Cookies Cleared",
+                    msg + "\n\n" + "\n".join(str(p) for p in removed),
+                )
+        else:
+            msg = f"No cookie files found for {browser} profile."
+            self.crawl_section.status_label.setText(msg)
+            if confirm:
+                QMessageBox.information(self, "No Cookies Found", msg)
+        return removed
 
     def _on_account_checked(
         self,

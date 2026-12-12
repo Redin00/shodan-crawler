@@ -25,6 +25,7 @@ class AccountSectionWidget(QGroupBox):
 
     check_account_requested = Signal()
     browser_login_requested = Signal()
+    clear_cookies_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Step 1 — Account & Browser", parent)
@@ -73,6 +74,13 @@ class AccountSectionWidget(QGroupBox):
         self.browser_login_btn.clicked.connect(self.browser_login_requested.emit)
         row2.addWidget(self.browser_login_btn)
 
+        self.clear_cookies_btn = QPushButton("Clear Cookies")
+        self.clear_cookies_btn.setToolTip(
+            "Clear cookies stored in the selected browser profile and saved session cookies."
+        )
+        self.clear_cookies_btn.clicked.connect(self.clear_cookies_requested.emit)
+        row2.addWidget(self.clear_cookies_btn)
+
         self.tier_badge = QLabel(
             "Account tier: Not checked yet (defaults to 20 pages / 200 results until checked)"
         )
@@ -114,6 +122,7 @@ class AccountSectionWidget(QGroupBox):
     def set_busy(self, busy: bool) -> None:
         self.check_tier_btn.setEnabled(not busy)
         self.browser_login_btn.setEnabled(not busy)
+        self.clear_cookies_btn.setEnabled(not busy)
 
     def apply_capabilities(
         self,

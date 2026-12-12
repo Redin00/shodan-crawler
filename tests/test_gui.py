@@ -230,3 +230,46 @@ def test_gui_debug_console_and_preview_plan_reuse(qapp) -> None:
         assert cfg.loaded_plan is plan
     finally:
         win.close()
+
+
+def test_gui_clear_profile_cookies_button(qapp, monkeypatch, tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QMessageBox
+    from shodan_crawler.gui import app as gui_app
+
+    ff_dir = tmp_path / "profiles" / "firefox"
+    ff_dir.mkdir(parents=True)
+    (ff_dir / "cookies.sqlite").write_text("db", encoding="utf-8")
+    (ff_dir / "places.sqlite").write_text("keep", encoding="utf-8")
+    cookie_file = tmp_path / "cookies.json"
+    cookie_file.write_text("[]", encoding="utf-8")
+
+    monkeypatch.setattr(gui_app, "default_profile_dir", lambda browser="chrome": ff_dir)
+    monkeypatch.setattr(gui_app, "DEFAULT_SELENIUM_COOKIES_PATH", cookie_file)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(lambda *args, **kwargs: QMessageBox.StandardButton.Yes),
+    )
+    info_calls: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda _parent, title, text: info_calls.append(f"{title}: {text}")),
+    )
+
+    win = gui_app.MainWindow()
+    try:
+        idx = win.account_section.browser_combo.findData("firefox")
+        assert idx >= 0
+        win.account_section.browser_combo.setCurrentIndex(idx)
+
+        win.account_section.clear_cookies_btn.click()
+        qapp.processEvents()
+
+        assert not (ff_dir / "cookies.sqlite").exists()
+        assert (ff_dir / "places.sqlite").exists()
+        assert not cookie_file.exists()
+        assert "Cleared 2 cookie file(s)" in win.crawl_section.status_label.text()
+        assert len(info_calls) == 1
+    finally:
+        win.close()

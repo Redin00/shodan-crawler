@@ -22,6 +22,7 @@ from shodan_crawler.selenium_client import (
     HybridShodanBackend,
     SeleniumShodanClient,
     clear_cookies,
+    clear_profile_cookies,
     configure_chrome_options,
     configure_firefox_options,
     load_cookies,
@@ -225,6 +226,46 @@ def test_parse_search_page_http_and_ssh_cards_and_pagination() -> None:
     assert resp_last.has_next is False
 
 
+def test_parse_search_page_ignores_org_link_when_query_contains_city_filter() -> None:
+    html = """
+    <html><body>
+      <h4 class="total-results">2</h4>
+      <div class="result">
+        <div class="heading"><a href="/host/190.173.129.164" class="title">190.173.129.164</a></div>
+        <div class="result-container">
+          <div class="result-details"><ul>
+            <li><a href="/search?query=port%3A554+city%3A%22Buenos+Aires%22+org%3A%22Telefonica%22" class="filter-link filter-org">Telefonica de Argentina</a></li>
+            <li>
+              <img src="https://www.shodan.io/static/flags/16/AR.png" title="Argentina" class="flag"/>
+              <a href="/search?query=port%3A554+city%3A%22Buenos+Aires%22+country%3A%22AR%22" class="filter-link text-dark">Argentina</a>,
+              <a href="/search?query=port%3A554+city%3A%22Buenos+Aires%22" class="filter-link text-dark">Buenos Aires</a>
+            </li>
+          </ul></div>
+          <div class="banner-data"><pre>RTSP/1.0 200 OK</pre></div>
+        </div>
+      </div>
+      <div class="result">
+        <div class="heading"><a href="/host/190.173.129.165" class="title">190.173.129.165</a></div>
+        <div class="result-container">
+          <div class="result-details"><ul>
+            <li><a href="/search?query=port%3A554+city%3A%22Buenos+Aires%22+org%3A%22Telefonica%22" class="filter-link filter-org">Telefonica de Argentina</a></li>
+            <li>
+              <img src="https://www.shodan.io/static/flags/16/AR.png" title="Argentina" class="flag"/>
+              <a href="/search?query=port%3A554+city%3A%22Buenos+Aires%22+country%3A%22AR%22" class="filter-link text-dark">Argentina</a>
+            </li>
+          </ul></div>
+          <div class="banner-data"><pre>RTSP/1.0 200 OK</pre></div>
+        </div>
+      </div>
+    </body></html>
+    """
+    resp = parse_search_page(html, page=1, query='port:554 city:"Buenos Aires"')
+    assert resp.matches[0]["org"] == "Telefonica de Argentina"
+    assert resp.matches[0]["location"]["city"] == "Buenos Aires"
+    assert resp.matches[1]["org"] == "Telefonica de Argentina"
+    assert "city" not in resp.matches[1]["location"]
+
+
 def test_parse_sidebar_facets_and_error_states() -> None:
     facets = parse_sidebar_facets(SAMPLE_SEARCH_HTML)
     assert [b.value for b in facets["country"]] == ["DE", "IT"]
@@ -267,6 +308,51 @@ def test_cookie_persistence_and_permissions(tmp_path: Path) -> None:
     assert clear_cookies(cookie_file) is True
     assert clear_cookies(cookie_file) is False
     assert load_cookies(cookie_file) == []
+
+
+def test_clear_profile_cookies_firefox_chrome_and_errors(tmp_path: Path) -> None:
+    ff_dir = tmp_path / "firefox"
+    ff_dir.mkdir()
+    for fname in ("cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm", "places.sqlite", "prefs.js"):
+        (ff_dir / fname).write_text("x", encoding="utf-8")
+
+    cookie_json = tmp_path / "cookies.json"
+    cookie_json.write_text("[]", encoding="utf-8")
+
+    removed_ff = clear_profile_cookies(ff_dir, browser="firefox", cookies_path=cookie_json)
+    assert len(removed_ff) == 4
+    assert not (ff_dir / "cookies.sqlite").exists()
+    assert not (ff_dir / "cookies.sqlite-wal").exists()
+    assert not (ff_dir / "cookies.sqlite-shm").exists()
+    assert not cookie_json.exists()
+    assert (ff_dir / "places.sqlite").exists()
+    assert (ff_dir / "prefs.js").exists()
+
+    chrome_dir = tmp_path / "chrome"
+    (chrome_dir / "Default" / "Network").mkdir(parents=True)
+    (chrome_dir / "Profile 1").mkdir(parents=True)
+    for rel in (
+        "Default/Cookies",
+        "Default/Cookies-journal",
+        "Default/Network/Cookies",
+        "Profile 1/Cookies",
+        "Default/Preferences",
+        "Default/History",
+    ):
+        (chrome_dir / rel).write_text("x", encoding="utf-8")
+
+    removed_ch = clear_profile_cookies(chrome_dir, browser="chrome")
+    assert len(removed_ch) == 4
+    assert not (chrome_dir / "Default" / "Cookies").exists()
+    assert not (chrome_dir / "Default" / "Cookies-journal").exists()
+    assert not (chrome_dir / "Default" / "Network" / "Cookies").exists()
+    assert not (chrome_dir / "Profile 1" / "Cookies").exists()
+    assert (chrome_dir / "Default" / "Preferences").exists()
+    assert (chrome_dir / "Default" / "History").exists()
+
+    assert clear_profile_cookies(tmp_path / "missing", browser="firefox") == []
+    with pytest.raises(ConfigurationError, match="Unsupported browser"):
+        clear_profile_cookies(ff_dir, browser="safari")
 
 
 def test_selenium_client_login_cookies_and_search(tmp_path: Path) -> None:

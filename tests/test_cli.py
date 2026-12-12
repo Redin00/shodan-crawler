@@ -234,3 +234,107 @@ def test_cli_login_and_selenium_hybrid_crawl(monkeypatch, tmp_path: Path) -> Non
     )
     assert r_ordered.exit_code == 0
     assert len(load_jsonl(out_ordered)) == 25
+
+
+def test_cli_clear_cookies_command_and_login_flag(monkeypatch, tmp_path: Path) -> None:
+    ff_dir = tmp_path / "profiles" / "firefox"
+    ch_dir = tmp_path / "profiles" / "chrome"
+    ff_dir.mkdir(parents=True)
+    (ch_dir / "Default").mkdir(parents=True)
+    cookie_path = tmp_path / "cookies.json"
+
+    monkeypatch.setattr(
+        cli_main,
+        "default_profile_dir",
+        lambda browser="chrome": ff_dir if browser == "firefox" else ch_dir,
+    )
+
+    # 1. clear-cookies --browser firefox leaves chrome and keeps session with --profile-only
+    (ff_dir / "cookies.sqlite").write_text("db", encoding="utf-8")
+    (ch_dir / "Default" / "Cookies").write_text("db", encoding="utf-8")
+    cookie_path.write_text("[]", encoding="utf-8")
+
+    r_ff = runner.invoke(
+        cli_main.app,
+        [
+            "clear-cookies",
+            "--browser",
+            "firefox",
+            "--cookies",
+            str(cookie_path),
+            "--profile-only",
+        ],
+    )
+    assert r_ff.exit_code == 0
+    assert not (ff_dir / "cookies.sqlite").exists()
+    assert (ch_dir / "Default" / "Cookies").exists()
+    assert cookie_path.exists()
+
+    # 2. clear-cookies --all-profiles removes remaining chrome + session JSON
+    r_all = runner.invoke(
+        cli_main.app,
+        ["clear-cookies", "--all-profiles", "--cookies", str(cookie_path)],
+    )
+    assert r_all.exit_code == 0
+    assert not (ch_dir / "Default" / "Cookies").exists()
+    assert not cookie_path.exists()
+
+    # 3. login --clear-cookies clears profile cookies before fresh login(force=True)
+    (ff_dir / "cookies.sqlite").write_text("db", encoding="utf-8")
+    cookie_path.write_text("[]", encoding="utf-8")
+    force_calls: list[bool] = []
+
+    class FakeLoginBackend:
+        extracted_api_key = None
+
+        def login(self, force: bool = False) -> bool:
+            force_calls.append(force)
+            return True
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        cli_main,
+        "create_selenium_backend",
+        lambda config, credential_prompt_fn=None, challenge_wait_fn=None: FakeLoginBackend(),
+    )
+
+    r_login_clear = runner.invoke(
+        cli_main.app,
+        [
+            "login",
+            "--browser",
+            "firefox",
+            "--profile-dir",
+            str(ff_dir),
+            "--cookies",
+            str(cookie_path),
+            "--clear-cookies",
+        ],
+    )
+    assert r_login_clear.exit_code == 0
+    assert force_calls == [True]
+    assert not (ff_dir / "cookies.sqlite").exists()
+    assert not cookie_path.exists()
+
+    # 4. login --logout --clear-cookies clears specified profile + session JSON and exits
+    (ff_dir / "cookies.sqlite").write_text("db", encoding="utf-8")
+    cookie_path.write_text("[]", encoding="utf-8")
+    r_logout_clear = runner.invoke(
+        cli_main.app,
+        [
+            "login",
+            "--logout",
+            "--clear-cookies",
+            "--browser",
+            "firefox",
+            "--profile-dir",
+            str(ff_dir),
+            "--cookies",
+            str(cookie_path),
+        ],
+    )
+    assert r_logout_clear.exit_code == 0
+    assert not (ff_dir / "cookies.sqlite").exists()
+    assert not cookie_path.exists()

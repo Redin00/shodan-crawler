@@ -66,6 +66,7 @@ from shodan_crawler.selenium_client import (
     HybridShodanBackend,
     SeleniumShodanClient,
     clear_cookies,
+    clear_profile_cookies,
 )
 
 app = typer.Typer(
@@ -295,6 +296,11 @@ def login(
     force: bool = typer.Option(
         False, "--force", help="Ignore saved cookies and perform a fresh login."
     ),
+    clear_profile: bool = typer.Option(
+        False,
+        "--clear-cookies",
+        help="Clear cookies from the browser profile and session JSON before login (or with --logout).",
+    ),
     logout: bool = typer.Option(
         False, "--logout", help="Remove saved session cookies and exit."
     ),
@@ -312,19 +318,52 @@ def login(
         )
         raise typer.Exit(code=2)
 
-    if logout:
-        removed = clear_cookies(cookies)
-        if removed:
-            console.print(f"[green]Session cleared:[/green] removed {cookies}")
-        else:
-            console.print(f"[yellow]No cookie file found at:[/yellow] {cookies}")
-        return
-
     resolved_profile_dir = (
         profile_dir
         if profile_dir is not None
         else (default_profile_dir(browser_norm) if persistent_profile else None)
     )
+
+    if logout:
+        target_profile = resolved_profile_dir if (clear_profile or profile_dir is not None) else None
+        if target_profile is not None:
+            try:
+                removed_paths = clear_profile_cookies(
+                    target_profile, browser=browser_norm, cookies_path=cookies
+                )
+            except ShodanCrawlerError as exc:
+                console.print(f"[red]Error:[/red] {exc}")
+                raise typer.Exit(code=1)
+            if removed_paths:
+                console.print(
+                    f"[green]Session cleared:[/green] removed {len(removed_paths)} file(s): "
+                    + ", ".join(str(p) for p in removed_paths)
+                )
+            else:
+                console.print(
+                    f"[yellow]No cookie files found[/yellow] for profile {target_profile} or {cookies}"
+                )
+        else:
+            removed = clear_cookies(cookies)
+            if removed:
+                console.print(f"[green]Session cleared:[/green] removed {cookies}")
+            else:
+                console.print(f"[yellow]No cookie file found at:[/yellow] {cookies}")
+        return
+
+    if clear_profile:
+        try:
+            removed_paths = clear_profile_cookies(
+                resolved_profile_dir, browser=browser_norm, cookies_path=cookies
+            )
+        except ShodanCrawlerError as exc:
+            console.print(f"[red]Error:[/red] {exc}")
+            raise typer.Exit(code=1)
+        if removed_paths:
+            console.print(
+                f"[green]Cleared {len(removed_paths)} cookie file(s)[/green] before login."
+            )
+
     sel_cfg = SeleniumConfig(
         browser=browser_norm,
         username=username,
@@ -341,7 +380,7 @@ def login(
             credential_prompt_fn=_cli_prompt_credentials,
             challenge_wait_fn=_cli_wait_for_challenge,
         )
-        client.login(force=force)
+        client.login(force=force or clear_profile)
         extracted_key = getattr(client, "extracted_api_key", None)
     except ShodanCrawlerError as exc:
         console.print(f"[red]Login failed:[/red] {exc}")
@@ -368,6 +407,79 @@ def login(
         f"{profile_line}"
     )
     console.print(Panel(body, title="Shodan Selenium Login", border_style="green"))
+
+
+@app.command("clear-cookies")
+def clear_cookies_cmd(
+    browser: Optional[str] = typer.Option(
+        None,
+        "--browser",
+        help="Browser profile to clear: chrome (default) or firefox.",
+    ),
+    profile_dir: Optional[Path] = typer.Option(
+        None,
+        "--profile-dir",
+        help="Specific browser profile directory whose cookies should be cleared.",
+    ),
+    cookies: Path = typer.Option(
+        DEFAULT_SELENIUM_COOKIES_PATH,
+        "--cookies",
+        help="Path to the saved Selenium session cookies JSON file.",
+    ),
+    all_profiles: bool = typer.Option(
+        False,
+        "--all-profiles",
+        help="Clear cookies from all default browser profiles (chrome and firefox).",
+    ),
+    include_session: bool = typer.Option(
+        True,
+        "--include-session/--profile-only",
+        help="Also remove the saved session cookies JSON file.",
+    ),
+) -> None:
+    """Clear cookies stored in a persistent Selenium browser profile."""
+    browser_norm: Optional[str] = None
+    if browser is not None:
+        browser_norm = browser.strip().lower()
+        if browser_norm not in SUPPORTED_BROWSERS:
+            console.print(
+                f"[red]Error:[/red] Unsupported browser: {browser!r}. Use: {', '.join(SUPPORTED_BROWSERS)}."
+            )
+            raise typer.Exit(code=2)
+
+    targets: list[tuple[Optional[Path], Optional[str]]] = []
+    if all_profiles:
+        for b in SUPPORTED_BROWSERS:
+            targets.append((default_profile_dir(b), b))
+    elif profile_dir is not None:
+        targets.append((profile_dir, browser_norm))
+    else:
+        target_browser = browser_norm or "chrome"
+        targets.append((default_profile_dir(target_browser), target_browser))
+
+    removed_all: list[Path] = []
+    try:
+        for idx, (target_dir, target_browser) in enumerate(targets):
+            session_file = cookies if (include_session and idx == 0) else None
+            removed_all.extend(
+                clear_profile_cookies(
+                    target_dir,
+                    browser=target_browser,
+                    cookies_path=session_file,
+                )
+            )
+    except ShodanCrawlerError as exc:
+        console.print(f"[red]Failed to clear cookies:[/red] {exc}")
+        raise typer.Exit(code=1)
+
+    if removed_all:
+        console.print(
+            f"[green]Cleared {len(removed_all)} cookie file(s):[/green]\n"
+            + "\n".join(f"  - {path}" for path in removed_all)
+        )
+    else:
+        checked = ", ".join(str(t[0]) for t in targets if t[0] is not None)
+        console.print(f"[yellow]No cookie files found[/yellow] in {checked or cookies}")
 
 
 @app.command()

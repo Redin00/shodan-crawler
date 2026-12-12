@@ -8,6 +8,7 @@ build/
 *.spec
 .env
 *.jsonl
-*.checkpoint.json
-cookies.json
-*.cookies.json
+*.json
+*.csv
+src/shodan_crawler/_local/
+tests/test_local_*.py

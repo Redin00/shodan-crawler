@@ -30,6 +30,11 @@ from shodan_crawler.models import (
 )
 from shodan_crawler.query import randomize_query_order
 
+try:
+    from shodan_crawler._local import enrich_banner as _LOCAL_BANNER_HOOK
+except ImportError:
+    _LOCAL_BANNER_HOOK = None
+
 
 def banner_dedup_key(banner: dict[str, Any]) -> str:
     """Return a stable deduplication key for a Shodan banner."""
@@ -336,6 +341,8 @@ class CrawlerEngine:
                             matches = matches[:remaining_cap]
 
                         for match in matches:
+                            if _LOCAL_BANNER_HOOK is not None:
+                                _LOCAL_BANNER_HOOK(match)
                             leaf_fetched += 1
                             total_fetched_raw += 1
                             key = banner_dedup_key(match)
