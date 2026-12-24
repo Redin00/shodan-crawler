@@ -273,3 +273,45 @@ def test_gui_clear_profile_cookies_button(qapp, monkeypatch, tmp_path: Path) -> 
         assert len(info_calls) == 1
     finally:
         win.close()
+
+
+def test_gui_preview_screenshot_checkboxes_and_dir_sync(qapp) -> None:
+    del qapp
+    from shodan_crawler.gui.app import MainWindow
+
+    win = MainWindow()
+    try:
+        ps = win.planner_section
+        assert ps.save_screenshots_chk.isChecked() is False
+        assert ps.save_screenshot_files_chk.isChecked() is False
+        assert ps.screenshot_dir_edit.isEnabled() is False
+        assert ps.browse_screenshot_dir_btn.isEnabled() is False
+        assert ps.screenshot_dir_edit.text() == "results_screenshots"
+
+        # Output path change updates default screenshot folder while untouched
+        ps.output_edit.setText("/tmp/cams.jsonl")
+        assert ps.screenshot_dir_edit.text() == "/tmp/cams_screenshots"
+
+        cfg_default = win._collect_job_config()
+        assert cfg_default.save_screenshots is False
+        assert cfg_default.save_screenshot_files is False
+        assert cfg_default.screenshot_dir is None
+
+        # Enable both preview checkbuttons
+        ps.save_screenshots_chk.setChecked(True)
+        ps.save_screenshot_files_chk.setChecked(True)
+        assert ps.screenshot_dir_edit.isEnabled() is True
+        assert ps.browse_screenshot_dir_btn.isEnabled() is True
+
+        cfg_both = win._collect_job_config()
+        assert cfg_both.save_screenshots is True
+        assert cfg_both.save_screenshot_files is True
+        assert cfg_both.screenshot_dir == Path("/tmp/cams_screenshots")
+
+        # Manual directory edit persists across output filename updates
+        ps._on_screenshot_dir_edited("/tmp/custom_shots")
+        ps.screenshot_dir_edit.setText("/tmp/custom_shots")
+        ps.output_edit.setText("/tmp/other.jsonl")
+        assert ps.screenshot_dir_edit.text() == "/tmp/custom_shots"
+    finally:
+        win.close()

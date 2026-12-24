@@ -135,6 +135,7 @@ class SeleniumConfig:
     max_retries: int = 3
     backoff_base: float = 2.0
     interactive_challenge_wait: bool = True
+    extract_screenshots: bool = False
 
 
 @dataclass(slots=True)
@@ -152,6 +153,8 @@ class CrawlerConfig:
     page_size: int | None = None
     shuffle_leaves: bool = True
     randomize_queries: bool = True
+    save_screenshots: bool = False
+    screenshot_dir: Path | None = None
 
 
 def save_api_key(api_key: str, path: Path = DEFAULT_API_KEY_PATH) -> Path:

@@ -53,6 +53,15 @@ from shodan_crawler.models import (
     SearchResponse,
 )
 from shodan_crawler.planner import AdaptivePartitionPlanner, estimate_api_pages
+from shodan_crawler.screenshots import (
+    extract_banner_screenshot,
+    extract_card_screenshot,
+    extract_data_image_bytes,
+    format_screenshot_record,
+    mime_to_extension,
+    process_banner_screenshot,
+    save_screenshot_file,
+)
 from shodan_crawler.selenium_client import (
     HybridShodanBackend,
     SeleniumShodanClient,
@@ -109,17 +118,24 @@ __all__ = [
     "export_csv",
     "export_json",
     "export_jsonl",
+    "extract_banner_screenshot",
+    "extract_card_screenshot",
+    "extract_data_image_bytes",
+    "format_screenshot_record",
     "infer_format",
     "load_cookies",
     "load_jsonl",
     "load_plan",
+    "mime_to_extension",
     "parse_account_plan",
     "parse_api_key_from_account",
     "parse_search_page",
+    "process_banner_screenshot",
     "resolve_account_capabilities",
     "resolve_api_key",
     "resolve_shodan_credentials",
     "save_api_key",
     "save_cookies",
     "save_plan",
+    "save_screenshot_file",
 ]

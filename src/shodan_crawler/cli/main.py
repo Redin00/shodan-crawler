@@ -62,6 +62,7 @@ from shodan_crawler.models import (
     PlanEvent,
 )
 from shodan_crawler.planner import AdaptivePartitionPlanner
+from shodan_crawler.screenshots import extract_banner_screenshot, save_screenshot_file
 from shodan_crawler.selenium_client import (
     HybridShodanBackend,
     SeleniumShodanClient,
@@ -743,6 +744,16 @@ def crawl(
         "--randomize-queries/--no-randomize-queries",
         help="Randomize filter and packed value order in sub-queries.",
     ),
+    save_screenshots: bool = typer.Option(
+        False,
+        "--save-screenshots/--no-save-screenshots",
+        help="Embed base64 preview image bytes ('screenshot' field) inside output records when available.",
+    ),
+    screenshot_dir: Optional[Path] = typer.Option(
+        None,
+        "--screenshot-dir",
+        help="Also save decoded preview screenshots directly as image files (.jpg, .png, ...) in this directory.",
+    ),
     yes: bool = typer.Option(
         False, "--yes", "-y", help="Skip interactive confirmation before starting the crawl."
     ),
@@ -790,6 +801,7 @@ def crawl(
             profile_dir=resolved_profile_dir,
             rate_limit_seconds=sel_rate_limit,
             jitter_seconds=jitter,
+            extract_screenshots=save_screenshots or (screenshot_dir is not None),
         )
         if backend_mode == "api":
             key = resolve_api_key(api_key)
@@ -931,6 +943,8 @@ def crawl(
             page_size=SHODAN_WEB_PAGE_SIZE if is_selenium else None,
             shuffle_leaves=shuffle_leaves,
             randomize_queries=randomize_queries,
+            save_screenshots=save_screenshots,
+            screenshot_dir=screenshot_dir,
         )
 
         with Progress(
@@ -965,6 +979,11 @@ def crawl(
         pages_label = (
             "Selenium web pages used:" if is_selenium else "/search pages used:"
         )
+        screenshot_line = (
+            f"\n[bold]Preview files directory:[/bold] {screenshot_dir}"
+            if screenshot_dir is not None
+            else ""
+        )
         summary = (
             f"[bold]Unique banners collected:[/bold] {result.total_unique:,}\n"
             f"[bold]Duplicates removed:[/bold] {result.duplicates_removed:,}\n"
@@ -972,6 +991,7 @@ def crawl(
             f"[bold]Leaves completed / failed / skipped:[/bold] "
             f"{result.leaves_completed} / {result.leaves_failed} / {result.leaves_skipped}\n"
             f"[bold]Output ({output_format}):[/bold] {output} ({written:,} records)"
+            f"{screenshot_line}"
         )
         console.print(Panel(summary, title="Crawl Completed", border_style="green"))
     except ShodanAuthError as exc:
@@ -994,6 +1014,11 @@ def export(
     fields: Optional[str] = typer.Option(
         None, "--fields", help="Comma-separated CSV fields (supports dot notation e.g. location.city)."
     ),
+    screenshots_dir: Optional[Path] = typer.Option(
+        None,
+        "--screenshots-dir",
+        help="Extract embedded preview screenshots as individual image files into this directory.",
+    ),
 ) -> None:
     """Convert an existing JSONL file to JSON, CSV, or JSONL."""
     try:
@@ -1010,12 +1035,22 @@ def export(
                 else None
             )
             count = export_csv(banners, output_path, fields=parsed_fields)
+
+        saved_files = 0
+        if screenshots_dir is not None:
+            for banner in banners:
+                extracted = extract_banner_screenshot(banner)
+                if extracted is not None:
+                    mime, image_bytes = extracted
+                    save_screenshot_file(banner, mime, image_bytes, screenshots_dir)
+                    saved_files += 1
     except (ValueError, OSError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=1)
 
+    extra = f" and {saved_files:,} preview image(s) to {screenshots_dir}" if screenshots_dir is not None else ""
     console.print(
-        f"[green]Exported {count:,} records[/green] to {output_path} ({output_format})."
+        f"[green]Exported {count:,} records[/green] to {output_path} ({output_format}){extra}."
     )
 
 

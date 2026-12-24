@@ -10,5 +10,3 @@ build/
 *.jsonl
 *.json
 *.csv
-src/shodan_crawler/_local/
-tests/test_local_*.py

@@ -70,6 +70,9 @@ class GuiJobConfig:
     jitter: float
     shuffle_leaves: bool
     randomize_queries: bool
+    save_screenshots: bool = False
+    save_screenshot_files: bool = False
+    screenshot_dir: Path | None = None
 
 
 class InteractivePromptBridge(QObject):
@@ -127,6 +130,7 @@ def build_backend_from_config(
         profile_dir=profile_dir,
         rate_limit_seconds=cfg.rate_limit,
         jitter_seconds=cfg.jitter,
+        extract_screenshots=cfg.save_screenshots or cfg.save_screenshot_files,
     )
     if force_selenium or cfg.backend_mode == "selenium":
         return SeleniumShodanClient(
@@ -391,6 +395,11 @@ class CrawlWorker(QThread):
                 else None
             )
             is_selenium = self._cfg.backend_mode in ("hybrid", "selenium")
+            effective_screenshot_dir: Path | None = None
+            if self._cfg.save_screenshot_files:
+                effective_screenshot_dir = self._cfg.screenshot_dir or out_path.with_name(
+                    f"{out_path.stem or 'results'}_screenshots"
+                )
             crawler_cfg = CrawlerConfig(
                 max_results_per_leaf=plan.max_results,
                 max_pages_per_leaf=max_pages,
@@ -400,6 +409,8 @@ class CrawlWorker(QThread):
                 page_size=SHODAN_WEB_PAGE_SIZE if is_selenium else None,
                 shuffle_leaves=self._cfg.shuffle_leaves,
                 randomize_queries=self._cfg.randomize_queries,
+                save_screenshots=self._cfg.save_screenshots,
+                screenshot_dir=effective_screenshot_dir,
             )
             engine = CrawlerEngine(
                 backend,

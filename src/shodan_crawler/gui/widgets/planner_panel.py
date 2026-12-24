@@ -53,6 +53,7 @@ class QueryAndPlanWidget(QGroupBox):
         super().__init__("Step 2 — Query, Mode & Partition Preview", parent)
         self._loaded_plan: PartitionPlan | None = None
         self._current_plan: PartitionPlan | None = None
+        self._custom_screenshot_dir = False
         self._build_ui()
         self._on_mode_changed()
         self._update_estimate()
@@ -119,7 +120,7 @@ class QueryAndPlanWidget(QGroupBox):
         out_row = QHBoxLayout()
         out_row.addWidget(QLabel("Output file:"))
         self.output_edit = QLineEdit("results.jsonl")
-        self.output_edit.textChanged.connect(self.output_path_changed.emit)
+        self.output_edit.textChanged.connect(self._on_output_text_changed)
         out_row.addWidget(self.output_edit, stretch=1)
 
         self.browse_out_btn = QPushButton("Browse…")
@@ -133,6 +134,33 @@ class QueryAndPlanWidget(QGroupBox):
         )
         out_row.addWidget(self.auto_checkpoint_chk)
         root.addLayout(out_row)
+
+        preview_row = QHBoxLayout()
+        self.save_screenshots_chk = QCheckBox("Save preview image bytes in output")
+        self.save_screenshots_chk.setChecked(False)
+        self.save_screenshots_chk.setToolTip(
+            "When a device has a preview screenshot, store its base64 image bytes ('screenshot' field) inside JSON/JSONL results."
+        )
+        preview_row.addWidget(self.save_screenshots_chk)
+
+        self.save_screenshot_files_chk = QCheckBox("Also save preview image files to:")
+        self.save_screenshot_files_chk.setChecked(False)
+        self.save_screenshot_files_chk.setToolTip(
+            "Decode and save each preview screenshot directly as an image file (.jpg, .png, ...) in this folder."
+        )
+        self.save_screenshot_files_chk.toggled.connect(self._on_save_screenshot_files_toggled)
+        preview_row.addWidget(self.save_screenshot_files_chk)
+
+        self.screenshot_dir_edit = QLineEdit("results_screenshots")
+        self.screenshot_dir_edit.setEnabled(False)
+        self.screenshot_dir_edit.textEdited.connect(self._on_screenshot_dir_edited)
+        preview_row.addWidget(self.screenshot_dir_edit, stretch=1)
+
+        self.browse_screenshot_dir_btn = QPushButton("Browse…")
+        self.browse_screenshot_dir_btn.setEnabled(False)
+        self.browse_screenshot_dir_btn.clicked.connect(self._on_browse_screenshot_dir)
+        preview_row.addWidget(self.browse_screenshot_dir_btn)
+        root.addLayout(preview_row)
 
         # Collapsible Advanced Settings (collapsed by default!)
         adv_bar = QHBoxLayout()
@@ -320,6 +348,42 @@ class QueryAndPlanWidget(QGroupBox):
         if selected:
             self.output_edit.setText(selected)
 
+    @staticmethod
+    def _default_screenshot_dir_for_output(output_text: str) -> str:
+        out = Path(output_text.strip() or "results.jsonl")
+        return str(out.with_name(f"{out.stem or 'results'}_screenshots"))
+
+    def _on_output_text_changed(self, text: str) -> None:
+        if not self._custom_screenshot_dir:
+            self.screenshot_dir_edit.setText(self._default_screenshot_dir_for_output(text))
+        self.output_path_changed.emit(text)
+
+    def _on_save_screenshot_files_toggled(self, checked: bool) -> None:
+        enabled = checked and self.save_screenshots_chk.isEnabled()
+        self.screenshot_dir_edit.setEnabled(enabled)
+        self.browse_screenshot_dir_btn.setEnabled(enabled)
+
+    def _on_screenshot_dir_edited(self, text: str) -> None:
+        self._custom_screenshot_dir = bool(text.strip())
+
+    def _on_browse_screenshot_dir(self) -> None:
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            "Select Screenshot Directory",
+            self.screenshot_dir_edit.text().strip() or ".",
+        )
+        if selected:
+            self._custom_screenshot_dir = True
+            self.screenshot_dir_edit.setText(selected)
+
+    def screenshot_dir_path(self) -> Path | None:
+        if not self.save_screenshot_files_chk.isChecked():
+            return None
+        raw = self.screenshot_dir_edit.text().strip()
+        if raw:
+            return Path(raw)
+        return Path(self._default_screenshot_dir_for_output(self.output_edit.text()))
+
     def _on_load_plan_clicked(self) -> None:
         selected, _ = QFileDialog.getOpenFileName(
             self,
@@ -418,3 +482,8 @@ class QueryAndPlanWidget(QGroupBox):
     def set_busy(self, busy: bool) -> None:
         self.preview_btn.setEnabled(not busy)
         self.load_plan_btn.setEnabled(not busy)
+        self.save_screenshots_chk.setEnabled(not busy)
+        self.save_screenshot_files_chk.setEnabled(not busy)
+        files_enabled = (not busy) and self.save_screenshot_files_chk.isChecked()
+        self.screenshot_dir_edit.setEnabled(files_enabled)
+        self.browse_screenshot_dir_btn.setEnabled(files_enabled)

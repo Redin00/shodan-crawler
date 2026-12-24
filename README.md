@@ -72,6 +72,10 @@ shodan-crawler login --logout
 # Hybrid mode: 0-credit API planning + Selenium crawling (auto-detects 20 vs 2 pages/leaf)
 shodan-crawler crawl 'port:554 has_screenshot:true' --backend hybrid -o results.jsonl -y
 
+# Also save preview screenshots in JSONL ('screenshot' field) and/or as image files
+shodan-crawler crawl 'port:554 has_screenshot:true' --backend hybrid \
+  --save-screenshots --screenshot-dir previews/ -o results.jsonl -y
+
 # Standalone Selenium from a saved plan, capped at 50 web pages with checkpointing
 shodan-crawler crawl --plan plan.json --backend selenium \
   --max-credits 50 --checkpoint crawl.checkpoint.json -o results.jsonl -y
@@ -91,6 +95,7 @@ shodan-crawler export results.jsonl results.csv \
   --fields ip_str,port,location.country_code,location.city,org
 
 shodan-crawler export results.jsonl results.json
+shodan-crawler export results.jsonl results.csv --screenshots-dir previews/
 ```
 
 ## Key Features
@@ -104,6 +109,7 @@ shodan-crawler export results.jsonl results.json
 - **Automatic account tier detection (`--auto-detect`)**: Automatically sets `20` pages / `200` results per subquery for Dev/Student accounts or `2` pages / `20` results per subquery for Free/OSS accounts (override anytime with `--no-auto-detect` or `--max-pages`/`--max-results`).
 - **Normal browser & anti-pattern defaults**: Chrome default without automation infobars (Firefox optional via `--browser firefox`), persistent cookies (`~/.shodan-crawler/cookies.json`) & browser profiles, leaf/filter randomization (`--shuffle`, `--randomize-queries`), `3.0s` rate limit + `1.5s` jitter + occasional reading pauses, and manual pause on 2FA/CAPTCHA.
 - **Resilient & deduplicated**: Deduplicates by `(ip_str, port, transport)`, streams JSONL incrementally, supports `--checkpoint` resume, and exports to `jsonl`, `json`, or `csv`.
+- **Optional preview screenshot saving**: Opt-in options in GUI and CLI (`--save-screenshots` / `--screenshot-dir`) to store `has_screenshot:true` preview bytes inside JSON/JSONL records and/or save decoded `.jpg`/`.png` image files to disk.
 - **Native Desktop GUI (`shodan-crawler gui`)**: Guided 3-step PySide6 desktop app with plain-language mode presets, live page/time estimates, collapsible Advanced Settings, and one-click resume/export.
 
 ## Development & Testing

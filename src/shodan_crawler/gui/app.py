@@ -253,6 +253,9 @@ class MainWindow(QMainWindow):
             jitter=self.planner_section.jitter_spin.value(),
             shuffle_leaves=self.planner_section.shuffle_chk.isChecked(),
             randomize_queries=self.planner_section.randomize_queries_chk.isChecked(),
+            save_screenshots=self.planner_section.save_screenshots_chk.isChecked(),
+            save_screenshot_files=self.planner_section.save_screenshot_files_chk.isChecked(),
+            screenshot_dir=self.planner_section.screenshot_dir_path(),
         )
 
     def _set_busy(self, busy: bool, *, crawl_running: bool = False) -> None:

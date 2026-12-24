@@ -29,11 +29,7 @@ from shodan_crawler.models import (
     PartitionPlan,
 )
 from shodan_crawler.query import randomize_query_order
-
-try:
-    from shodan_crawler._local import enrich_banner as _LOCAL_BANNER_HOOK
-except ImportError:
-    _LOCAL_BANNER_HOOK = None
+from shodan_crawler.screenshots import process_banner_screenshot
 
 
 def banner_dedup_key(banner: dict[str, Any]) -> str:
@@ -199,6 +195,15 @@ class CrawlerEngine:
         if self.config.shuffle_leaves and len(execution_leaves) > 1:
             self._rng.shuffle(execution_leaves)
 
+        want_previews = self.config.save_screenshots or self.config.screenshot_dir is not None
+        prev_sel_extract: tuple[Any, bool] | None = None
+        if want_previews:
+            sel_target = getattr(self.backend, "selenium_backend", self.backend)
+            sel_cfg = getattr(sel_target, "config", None)
+            if hasattr(sel_cfg, "extract_screenshots") and not sel_cfg.extract_screenshots:
+                prev_sel_extract = (sel_cfg, bool(sel_cfg.extract_screenshots))
+                sel_cfg.extract_screenshots = True
+
         try:
             for idx, leaf in enumerate(execution_leaves, start=1):
                 if self._cancel_event is not None and self._cancel_event.is_set():
@@ -341,14 +346,18 @@ class CrawlerEngine:
                             matches = matches[:remaining_cap]
 
                         for match in matches:
-                            if _LOCAL_BANNER_HOOK is not None:
-                                _LOCAL_BANNER_HOOK(match)
                             leaf_fetched += 1
                             total_fetched_raw += 1
                             key = banner_dedup_key(match)
                             if key in seen_keys:
                                 duplicates_removed += 1
                             else:
+                                if want_previews:
+                                    process_banner_screenshot(
+                                        match,
+                                        save_bytes=self.config.save_screenshots,
+                                        screenshot_dir=self.config.screenshot_dir,
+                                    )
                                 seen_keys.add(key)
                                 banners.append(match)
                                 leaf_new_unique += 1
@@ -447,6 +456,9 @@ class CrawlerEngine:
                     message=leaf_status,
                 )
         finally:
+            if prev_sel_extract is not None:
+                prev_cfg, prev_val = prev_sel_extract
+                prev_cfg.extract_screenshots = prev_val
             if stream_file is not None:
                 stream_file.close()
 

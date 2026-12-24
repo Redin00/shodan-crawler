@@ -338,3 +338,99 @@ def test_cli_clear_cookies_command_and_login_flag(monkeypatch, tmp_path: Path) -
     assert r_logout_clear.exit_code == 0
     assert not (ff_dir / "cookies.sqlite").exists()
     assert not cookie_path.exists()
+
+
+def test_cli_crawl_and_export_preview_screenshots(monkeypatch, tmp_path: Path) -> None:
+    import base64
+    from shodan_crawler.models import CountResponse, SearchResponse
+    from shodan_crawler.selenium_client import parse_search_page
+
+    img_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\xff\xd9"
+    img_b64 = base64.b64encode(img_bytes).decode("ascii")
+    html = f"""
+    <html><body>
+      <h4 class="total-results">1</h4>
+      <div class="result">
+        <div class="heading">
+          <a href="/host/10.20.30.40" class="title text-dark">Cam</a>
+          <a href="http://10.20.30.40:8080" target="_blank">link</a>
+        </div>
+        <div class="result-container">
+          <div class="banner-data"><pre>HTTP/1.1 200 OK</pre></div>
+          <img class="screenshot" src="data:image/jpeg;base64,{img_b64}" />
+        </div>
+      </div>
+    </body></html>
+    """
+
+    captured_configs = []
+
+    class FakeSelBackend:
+        page_size = 10
+
+        def __init__(self, cfg) -> None:
+            self.config = cfg
+
+        def get_api_info(self):
+            from shodan_crawler.models import ApiInfo
+
+            return ApiInfo(plan="dev", query_credits=0, scan_credits=0)
+
+        def count(self, query, facets=None):
+            del query, facets
+            return CountResponse(total=1, facets={})
+
+        def search(self, query: str, page: int = 1, minify: bool = False) -> SearchResponse:
+            del minify
+            return parse_search_page(
+                html,
+                page=page,
+                query=query,
+                extract_screenshots=self.config.extract_screenshots,
+            )
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        cli_main,
+        "create_selenium_backend",
+        lambda config, credential_prompt_fn=None, challenge_wait_fn=None: (
+            captured_configs.append(config) or FakeSelBackend(config)
+        ),
+    )
+
+    out_jsonl = tmp_path / "cams.jsonl"
+    shots_dir = tmp_path / "shots"
+    res = runner.invoke(
+        cli_main.app,
+        [
+            "crawl",
+            "has_screenshot:true",
+            "--backend",
+            "selenium",
+            "--no-auto-detect",
+            "--save-screenshots",
+            "--screenshot-dir",
+            str(shots_dir),
+            "--output",
+            str(out_jsonl),
+            "--yes",
+        ],
+    )
+    assert res.exit_code == 0
+    assert captured_configs[-1].extract_screenshots is True
+    records = load_jsonl(out_jsonl)
+    assert len(records) == 1
+    assert base64.b64decode(records[0]["screenshot"]["data"]) == img_bytes
+    assert (shots_dir / "10.20.30.40_8080.jpg").read_bytes() == img_bytes
+
+    export_csv = tmp_path / "cams.csv"
+    export_shots = tmp_path / "exported_shots"
+    r_exp = runner.invoke(
+        cli_main.app,
+        ["export", str(out_jsonl), str(export_csv), "--screenshots-dir", str(export_shots)],
+    )
+    assert r_exp.exit_code == 0
+    assert export_csv.is_file()
+    assert (export_shots / "10.20.30.40_8080.jpg").read_bytes() == img_bytes

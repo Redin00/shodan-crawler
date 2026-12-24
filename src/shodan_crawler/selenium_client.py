@@ -46,10 +46,7 @@ from shodan_crawler.models import (
 _INT_RE = re.compile(r"[\d,]+")
 _FACET_PARAM_RE = re.compile(r"(?:^|\s)([a-zA-Z0-9_.]+):(?:\"([^\"]*)\"|([^\s]+))")
 
-try:
-    from shodan_crawler._local import enrich_card_banner as _LOCAL_CARD_HOOK
-except ImportError:
-    _LOCAL_CARD_HOOK = None
+from shodan_crawler.screenshots import extract_card_screenshot, format_screenshot_record
 
 
 def _extract_int(text: str) -> int:
@@ -415,7 +412,9 @@ def _extract_filter_value_from_href(href: str, facet_name: str) -> str | None:
     return None
 
 
-def _parse_result_card(card: Tag) -> dict[str, Any] | None:
+def _parse_result_card(
+    card: Tag, *, extract_screenshots: bool = False
+) -> dict[str, Any] | None:
     heading = card.select_one("div.heading")
     if heading is None:
         return None
@@ -557,14 +556,21 @@ def _parse_result_card(card: Tag) -> dict[str, Any] | None:
     if http_meta:
         banner["http"] = http_meta
 
-    if _LOCAL_CARD_HOOK is not None:
-        _LOCAL_CARD_HOOK(card, banner)
+    if extract_screenshots:
+        parsed_shot = extract_card_screenshot(card)
+        if parsed_shot is not None:
+            mime, image_bytes = parsed_shot
+            banner["screenshot"] = format_screenshot_record(mime, image_bytes)
 
     return banner
 
 
 def parse_search_page(
-    html: str, *, page: int = 1, query: str = ""
+    html: str,
+    *,
+    page: int = 1,
+    query: str = "",
+    extract_screenshots: bool = False,
 ) -> SearchResponse:
     """Parse a rendered Shodan web search results page into a SearchResponse."""
     del query
@@ -573,7 +579,7 @@ def parse_search_page(
     has_next = parse_has_next_page(soup, page)
     matches: list[dict[str, Any]] = []
     for card in soup.select("div.result"):
-        parsed = _parse_result_card(card)
+        parsed = _parse_result_card(card, extract_screenshots=extract_screenshots)
         if parsed is not None:
             matches.append(parsed)
     return SearchResponse(total=total, matches=matches, has_next=has_next)
@@ -1430,7 +1436,12 @@ class SeleniumShodanClient:
         page_num = int(page)
         qs = urlencode({"query": query, "page": page_num})
         html = self._load_search_html(f"/search?{qs}", page=page_num)
-        return parse_search_page(html, page=page_num, query=query)
+        return parse_search_page(
+            html,
+            page=page_num,
+            query=query,
+            extract_screenshots=self.config.extract_screenshots,
+        )
 
     def count(
         self, query: str, facets: list[tuple[str, int]] | None = None
